@@ -1,2 +1,9 @@
 # MPD examples intentionally retain the specification's CRLF byte endings.
 *.mpd -text whitespace=cr-at-eol
+
+# Scripts run inside Linux containers: keep LF line endings on Windows checkouts.
+*.sh text eol=lf
+*.py text eol=lf
+ldraw-agent text eol=lf
+ldraw-xray text eol=lf
+model-selector text eol=lf
