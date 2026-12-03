@@ -177,6 +177,7 @@ def parser():
     d.add_argument("--yes")
     d.add_argument("--no")
     d.add_argument("--report")
+    d.add_argument("--all-parts", action="store_true", help="Parts: ignore the my-parts inventory")
     d = discovery.add_parser("show", help="Resolve a stable identity and inspect its dependencies and BOM")
     d.add_argument("id")
     d = discovery.add_parser("recipe", help="List or export selected parameterized construction recipes")
@@ -355,6 +356,7 @@ def parser():
     c.add_argument('--dimensions', action='store_true', help='Parts only: include cached dimensions')
     c.add_argument('--min-size', type=float, nargs=3, metavar=('X','Y','Z'), help='Parts only: minimum cached local extents in LDU')
     c.add_argument('--max-size', type=float, nargs=3, metavar=('X','Y','Z'), help='Parts only: maximum cached local extents in LDU')
+    c.add_argument('--all-parts', action='store_true', help='Parts only: ignore the my-parts inventory and search every part')
     c = commands.add_parser('dimensions', help='Look up cached dimensions for identified parts, without geometry loading')
     c.add_argument('refs', nargs='+')
     c = commands.add_parser('export-parts-descriptions', help='Create the full ignored TSV snapshot for regex search')
@@ -453,6 +455,38 @@ def parser():
     c.add_argument("file")
     c.add_argument("--output", required=True)
     c.add_argument("--timeout", type=positive, default=180)
+    c = commands.add_parser("my-parts", help="The user's owned LEGO parts: import sets, list, check a model")
+    c.add_argument("--inventory", help="Inventory JSON (default LDRAW_NOVA_INVENTORY, then ./my-parts.json)")
+    mine = c.add_subparsers(dest="my_parts_command", required=True)
+    d = mine.add_parser("import", help="Add the part lists of sets from Rebrickable (needs REBRICKABLE_API_KEY)")
+    d.add_argument("sets", nargs="+", help="Set numbers, e.g. 10305 or 10305-1")
+    d.add_argument("--copies", type=positive, default=1, help="How many copies of each set the user owns")
+    d.add_argument("--replace", action="store_true", help="Start a new inventory from these sets only")
+    d = mine.add_parser("show", help="List owned parts grouped by part, with colours and counts")
+    d.add_argument("query", nargs="?", help="Words that must appear in the part number, name or colour")
+    d.add_argument("--limit", type=positive, default=200)
+    d = mine.add_parser("add", help="Record loose pieces (negative quantity removes)")
+    d.add_argument("part")
+    d.add_argument("colour", type=int, help="LDraw colour code")
+    d.add_argument("quantity", type=int)
+    d = mine.add_parser("check", help="Compare an MPD's parts with the inventory")
+    d.add_argument("file")
+    d.add_argument("--any-colour", action="store_true", help="Ignore colours for this check")
+    for name, text in (("on", "Restrict search and build to owned parts"), ("off", "Build freely again")):
+        mine.add_parser(name, help=text)
+    d = mine.add_parser("colours", help="Whether colours must match the owned pieces")
+    d.add_argument("mode", choices=["exact", "any"])
+    c = commands.add_parser("instructions", help="Order a finished MPD into build steps and make a PDF manual")
+    c.add_argument("file", help="Finished ai-NAME.mpd")
+    c.add_argument("--outdir", required=True)
+    c.add_argument("--per-step", type=positive, default=6, help="Most new pieces in one step")
+    c.add_argument("--order", choices=["layers", "source"], default="layers",
+                   help="layers: bottom-up by height (default); source: keep the model's own STEPs")
+    c.add_argument("--title", help="Cover title (default: the model's description)")
+    c.add_argument("--no-render", action="store_true", help="Write the stepped MPD only")
+    c.add_argument("--no-part-pictures", action="store_true", help="Colour swatches instead of rendered part pictures (faster)")
+    c.add_argument("--timeout", type=positive, default=90)
+    c.add_argument("--force", action="store_true")
     # Hide specialist commands from the top-level list; they still parse and run.
     commands._choices_actions = [a for a in commands._choices_actions if a.dest not in SPECIALIST]
     return p
@@ -470,6 +504,43 @@ def mechanism_catalog_command(args, parts=None):
         atomic_write(target, dumps(report) + '\n')
     return {**report, 'parts': report['parts'][:args.limit],
             'truncated': report['selected'] > args.limit, 'output': str(target) if target else None}
+
+
+def owned_filter(args, kind):
+    """Owned part code -> owned colours, when my-parts is on and parts are searched."""
+    from . import owned
+    mine = None if kind != 'parts' or getattr(args, 'all_parts', False) else owned.active()
+    if mine is None:
+        return None
+    return {code: [f"{c['colour']} {c['name']} x{c['quantity']}" for c in rows]
+            for code, rows in owned.colours_of(mine).items()}
+
+
+def owned_search(search_parts, mine, args):
+    """search parts, keeping only owned parts and listing their owned colours.
+
+    The database query is paged internally so the owned matches are complete
+    for the requested window, whatever share of all matches they are.
+    """
+    from . import owned
+    codes, colours = set(owned.owned_codes(mine)), owned.colours_of(mine)
+    kept, seen, offset, page = [], 0, 0, 500
+    while True:
+        found = search_parts(args.query, field=args.field, match=args.match, limit=page, offset=offset,
+                             dimensions=args.dimensions, min_size=args.min_size, max_size=args.max_size)
+        for row in found['results']:
+            code = owned.part_key(row['code'])
+            if code in codes:
+                kept.append(dict(row, owned=[f"{c['colour']} {c['name']} x{c['quantity']}" for c in colours[code]]))
+        seen += len(found['results'])
+        offset += page
+        if not found['truncated'] or not found['results'] or seen >= 20000:
+            break
+    rows = kept[args.offset:args.offset + args.limit]
+    return dict(query=args.query, inventory='on: only parts the user owns', total=len(kept), offset=args.offset,
+                truncated=args.offset + len(rows) < len(kept), results=rows,
+                note='owned lists LDraw colour codes and counts. --all-parts searches every part; '
+                     'a model using unowned parts fails build while my-parts is on.')
 
 
 def run(args):
@@ -553,12 +624,36 @@ def run(args):
     if args.command == 'dimensions':
         from .part_metadata import dimension_records
         return dimension_records(args.refs), 0
+    if args.command == 'my-parts' and args.my_parts_command != 'check':
+        from . import owned
+        command, path = args.my_parts_command, args.inventory
+        try:
+            library = library_path(args.library)
+        except ValueError:
+            library = None
+        if command == 'import':
+            return owned.import_sets(args.sets, path=path, replace=args.replace, copies=args.copies, library=library), 0
+        if command == 'add':
+            return owned.add_loose(args.part, args.colour, args.quantity, path=path, library=library), 0
+        if command in {'on', 'off'}:
+            return owned.configure(path=path, on=command == 'on'), 0
+        if command == 'colours':
+            return owned.configure(path=path, match_colours=args.mode == 'exact'), 0
+        data = owned.load(path)
+        if data is None:
+            return dict(inventory=str(owned.inventory_path(path)), sets=0,
+                        next='Import sets first: my-parts import SET [SET ...]'), 1
+        return owned.summary(data, args.query, args.limit), 0
     if args.command == 'search':
         if args.kind == 'parts':
             from .part_metadata import search_parts
-            return search_parts(args.query, field=args.field, match=args.match, limit=args.limit,
-                                offset=args.offset, dimensions=args.dimensions,
-                                min_size=args.min_size, max_size=args.max_size), 0
+            from . import owned
+            mine = None if args.all_parts else owned.active()
+            if mine is None:
+                return search_parts(args.query, field=args.field, match=args.match, limit=args.limit,
+                                    offset=args.offset, dimensions=args.dimensions,
+                                    min_size=args.min_size, max_size=args.max_size), 0
+            return owned_search(search_parts, mine, args), 0
         if args.field != 'both' or args.match != 'terms' or args.dimensions or args.min_size or args.max_size:
             raise ValueError('--field, --match, --dimensions and size filters apply only to search parts')
         return search_models(args.query, limit=args.limit, submodels=args.kind == "submodels", offset=args.offset), 0
@@ -578,7 +673,7 @@ def run(args):
         return search(index, 'parts', args.query, engine=args.engine, limit=args.limit, pool=args.pool,
                       candidates=args.candidates, system=not args.all_families, construction=args.construction,
                       min_parts=args.min_parts, max_parts=args.max_parts, max_technic_share=args.max_technic_share,
-                      parent_cap=args.parent_cap, yes=args.yes, no=args.no), 0
+                      parent_cap=args.parent_cap, yes=args.yes, no=args.no, owned=owned_filter(args, 'parts')), 0
     if args.command == 'technic' and args.technic_command == 'catalog' and not args.connectors:
         return mechanism_catalog_command(args), 0
     if args.command == 'spaceship':
@@ -658,7 +753,8 @@ def run(args):
                 raise ValueError('Choose --construction or --all-families, not conflicting scopes')
             return search(index,args.kind,args.query,engine=args.engine,limit=args.limit,pool=args.pool,candidates=args.candidates,
                           system=not args.all_families,construction=args.construction,min_parts=args.min_parts,max_parts=args.max_parts,
-                          max_technic_share=args.max_technic_share,parent_cap=args.parent_cap,yes=args.yes,no=args.no),0
+                          max_technic_share=args.max_technic_share,parent_cap=args.parent_cap,yes=args.yes,no=args.no,
+                          owned=owned_filter(args, args.kind)),0
         index.ensure()
         if command == 'show':
             row=index.get(args.id)
@@ -922,6 +1018,25 @@ def run(args):
                     rectangular_profile=profiles().get(code),
                     flex_ports=flex_ports,
                     note="All coordinates are local LDU. Connector inference is evidence; inspect uncertain fits."), 0 if g.complete else 1
+    if args.command == "my-parts":  # check
+        from . import owned
+        mine = owned.load(args.inventory)
+        if mine is None:
+            raise ValueError('No inventory yet; import sets with: my-parts import SET [SET ...]')
+        model, diagnostics = validate_file(args.file, parts, assembly=False)
+        if model is None or any(d['severity'] == 'error' for d in diagnostics):
+            return dict(file=args.file, checks_passed=False, diagnostics=diagnostics), 1
+        physical, model_parts = physical_context(model, parts)
+        used = [(r.part, r.colour_code, r.quantity) for r in physical.bill_of_materials(parts=model_parts)]
+        result = owned.compare(used, mine, match_colours=False if args.any_colour else None)
+        return dict(file=args.file, **result), 0 if result['fits'] else 1
+    if args.command == "instructions":
+        from .instructions import make_instructions
+        report = make_instructions(args.file, args.outdir, parts, library_path(args.library),
+                                   per_step=args.per_step, order=args.order, title=args.title,
+                                   render=not args.no_render, timeout=args.timeout, force=args.force,
+                                   thumbnails=not args.no_part_pictures)
+        return report, 0
     if args.command == "build":
         target = Path(args.output) if args.output else Path(args.plan).with_name(model_name(args.plan) + '.mpd')
         if target.suffix.casefold() != ".mpd":

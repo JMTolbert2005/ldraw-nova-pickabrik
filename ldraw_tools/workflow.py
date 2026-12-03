@@ -128,7 +128,26 @@ def build_checked(plan, parts, **geometry_options):
             report['checks_passed'] &= checked['checks_passed']
             if not checked['checks_passed']:
                 report['failed_stage'] = 'mechanism'
+    inventory_check(model, parts, report)
     return text, model, report
+
+
+def inventory_check(model, parts, report):
+    """With my-parts on, a model may only use pieces the user owns."""
+    from . import owned
+    mine = owned.active()
+    if mine is None or model is None or report.get('failed_stage') == 'source':
+        return
+    physical, model_parts = physical_context(model, parts)
+    used = [(row.part, row.colour_code, row.quantity) for row in physical.bill_of_materials(parts=model_parts)]
+    result = owned.compare(used, mine)
+    report['inventory'] = dict(fits=result['fits'], pieces_used=result['pieces_used'],
+                               shortages=len(result['shortages']), match_colours=mine.get('match_colours', True))
+    if not result['fits']:
+        report['diagnostics'].extend(owned.diagnostics(used, mine))
+        if report['checks_passed']:
+            report['failed_stage'] = 'inventory'
+        report['checks_passed'] = False
 
 
 def sha256(path):

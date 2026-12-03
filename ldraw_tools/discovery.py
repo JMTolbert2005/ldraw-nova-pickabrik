@@ -309,7 +309,7 @@ def mechanism_candidate(row, inventory=None):
 
 def search(index, kind, query, *, engine='jev', limit=10, candidates=500, pool=60, system=True, construction=None,
            max_parts=None, min_parts=2, max_technic_share=0.5, parent_cap=2, yes=None, no=None,
-           timeout=240):
+           timeout=240, owned=None):
     if kind not in FIELDS or not query.strip() or engine not in {'jev','fts'}:
         raise ValueError('Choose parts/models/submodels, a nonblank query and jev/fts')
     if limit < 1 or pool < limit or candidates < 0 or (candidates and pool > candidates) or parent_cap < 1 or min_parts < 0:
@@ -328,6 +328,12 @@ def search(index, kind, query, *, engine='jev', limit=10, candidates=500, pool=6
     allowed = {r['id']:r for r in index.rows(kind) if eligible(r, system=system)
                and (construction != 'technic-structure' or structural_candidate(r))
                and (construction != 'mechanism' or mechanism_candidate(r))}
+    if owned is not None and kind == 'parts':
+        # my-parts is on: rank only parts the user owns.
+        from .owned import part_key
+        allowed = {i: dict(r, owned=owned[part_key(r['part'])]) for i, r in allowed.items() if part_key(r['part']) in owned}
+        if not allowed:
+            raise ValueError('No owned part matches the search filters; my-parts show lists the inventory')
     ranked, stats = [], {}
     if engine == 'jev':
         snapshot = index.cache/'queries'/(digest([manifest['signature'], kind, system, construction, sorted(allowed)])+'.sqlite')

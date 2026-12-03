@@ -261,6 +261,7 @@ Search database part descriptions or annotated models
 - `--dimensions`: Parts only: include cached dimensions
 - `--min-size MIN_SIZE`: Parts only: minimum cached local extents in LDU
 - `--max-size MAX_SIZE`: Parts only: maximum cached local extents in LDU
+- `--all-parts`: Parts only: ignore the my-parts inventory and search every part
 
 ### `dimensions`
 
@@ -335,6 +336,70 @@ Render review views and export a LeoCAD BOM
 - `--section`: Inspect only this FILE block and its dependency closure; indices become section-local
 - `--colour`: Explicit inherited colour for a selected subassembly
 
+### `my-parts`
+
+The user's owned LEGO parts: import sets, list, check a model
+
+- `--inventory`: Inventory JSON (default LDRAW_NOVA_INVENTORY, then ./my-parts.json)
+
+#### `my-parts import`
+
+Add the part lists of sets from Rebrickable (needs REBRICKABLE_API_KEY)
+
+- `SETS`: Set numbers, e.g. 10305 or 10305-1
+- `--copies` (default 1): How many copies of each set the user owns
+- `--replace`: Start a new inventory from these sets only
+
+#### `my-parts show`
+
+List owned parts grouped by part, with colours and counts
+
+- `QUERY`: Words that must appear in the part number, name or colour
+- `--limit` (default 200)
+
+#### `my-parts add`
+
+Record loose pieces (negative quantity removes)
+
+- `PART`
+- `COLOUR`: LDraw colour code
+- `QUANTITY`
+
+#### `my-parts check`
+
+Compare an MPD's parts with the inventory
+
+- `FILE`
+- `--any-colour`: Ignore colours for this check
+
+#### `my-parts on`
+
+Restrict search and build to owned parts
+
+#### `my-parts off`
+
+Build freely again
+
+#### `my-parts colours`
+
+Whether colours must match the owned pieces
+
+- `MODE {exact,any}`
+
+### `instructions`
+
+Order a finished MPD into build steps and make a PDF manual
+
+- `FILE`: Finished ai-NAME.mpd
+- `--outdir` (required)
+- `--per-step` (default 6): Most new pieces in one step
+- `--order {layers,source}` (default layers): layers: bottom-up by height (default); source: keep the model's own STEPs
+- `--title`: Cover title (default: the model's description)
+- `--no-render`: Write the stepped MPD only
+- `--no-part-pictures`: Colour swatches instead of rendered part pictures (faster)
+- `--timeout` (default 90)
+- `--force`
+
 ## Specialist commands
 
 Hidden from `--help`; their guides say when to use them.
@@ -366,6 +431,7 @@ Rank eligible references, inspect contents and diversify the shortlist
 - `--yes`
 - `--no`
 - `--report`
+- `--all-parts`: Parts: ignore the my-parts inventory
 
 #### `discover show`
 

@@ -26,6 +26,10 @@ Build LEGO models as LDraw MPD files from JSON plans with `./ldraw-agent`. You c
 6. **Soften vehicle silhouettes (mandatory for every vehicle: car, truck, plane, spacecraft, ship…).** Inspect the outline; where the subject is rounded, replace blocky straight-edged bricks with curves mounted by SNOT: [silhouette pass](docs/agent/guides/design-models.md#soften-blocky-vehicle-silhouettes).
 7. **Finalize and deliver** only the three mandatory items below for each model. Follow the [review card](docs/agent/cards/review.md#deliver) to finalize metadata, check the exact delivered bytes and link every required artifact.
 
+## The user's own parts and building instructions
+
+When the user wants a model from sets they own, or wants building instructions, follow the [my-parts card](docs/agent/cards/my-parts.md). If `./ldraw-agent my-parts show` lists an inventory that is on, every model must fit it: `search parts` lists only owned parts and `build` fails with `inventory.shortage` otherwise. Building instructions (`./ldraw-agent instructions MODEL.mpd --outdir DIR`) are an extra deliverable the user asked for.
+
 ## Mandatory model deliverables
 
 - **Metrics:** total generation time and timing for every stage, including planning, research, authoring, tooling execution, validation, repair, rendering, visual review and finalization. Give every duration in seconds and as `hh:mm:ss`, e.g. `4523 s (01:15:23)`. Include agent/model thinking time where telemetry exposes it; explicitly mark unavailable measurements and never invent them.

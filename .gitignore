@@ -27,3 +27,6 @@ prompts-local/
 
 # Reproducible description-table snapshot for regex searches.
 /data/parts-descriptions-full.tsv
+
+# The user's owned-parts inventory (my-parts)
+my-parts.json

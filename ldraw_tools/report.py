@@ -79,6 +79,9 @@ def geometry_summary(geometry):
 def next_step(report, errors, warnings):
     if report.get('error') and not errors:
         return 'Fix the input named in error, then rerun.'
+    if errors and all(e['code'] == 'inventory.shortage' for e in errors):
+        return ('The model uses parts the user does not own. Swap or recolour each listed part with owned ones '
+                '(search parts and my-parts show list only owned parts), then rerun.')
     if errors:
         first = errors[0]
         place = (first.get('at') or [first.get('pointer') or first.get('section') or ''])[0]
@@ -100,7 +103,7 @@ def summarize(report):
     for key in ('output', 'draft', 'file'):
         if key in out:
             out[key] = short(out[key])
-    for key in ('stages', 'coverage'):
+    for key in ('stages', 'coverage', 'inventory'):
         if isinstance(report.get(key), dict):
             out[key] = report[key]
     if isinstance(report.get('source'), dict):
